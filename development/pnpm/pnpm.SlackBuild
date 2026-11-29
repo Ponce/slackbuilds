@@ -25,7 +25,7 @@
 cd $(dirname $0) ; CWD=$(pwd)
 
 PRGNAM=pnpm
-VERSION=${VERSION:-12.4.1}
+VERSION=${VERSION:-12.24.0}
 BUILD=${BUILD:-1}
 TAG=${TAG:-_SBo}
 PKGTYPE=${PKGTYPE:-tgz}
@@ -53,58 +53,55 @@ TMP=${TMP:-/tmp/SBo}
 PKG=$TMP/package-$PRGNAM
 OUTPUT=${OUTPUT:-/tmp}
 
-if [ "$ARCH" = "i586" ]; then
-  SLKCFLAGS="-O2 -march=i586 -mtune=i686"
-  LIBDIRSUFFIX=""
+if [ "$ARCH" = "i586" -o "$ARCH" = "i686" ]; then
+  SLKCFLAGS="-O2 -march=$ARCH -mtune=i686"
   CARGOTARGET="--target $ARCH-unknown-linux-gnu"
-elif [ "$ARCH" = "i686" ]; then
-  SLKCFLAGS="-O2 -march=i686 -mtune=i686"
-  LIBDIRSUFFIX=""
-  CARGOTARGET="--target $ARCH-unknown-linux-gnu"
-elif [ "$ARCH" = "x86_64" ] ; then
+elif [ "$ARCH" = "x86_64" -o "$ARCH" = "aarch64" ]; then
   SLKCFLAGS="-O2 -fPIC"
-  LIBDIRSUFFIX="64"
-  CARGOTARGET="--target $ARCH-unknown-linux-gnu"
-elif [ "$ARCH" = "aarch64" ]; then
-  SLKCFLAGS="-O2 -fPIC"
-  LIBDIRSUFFIX="64"
   CARGOTARGET="--target $ARCH-unknown-linux-gnu"
 else
   SLKCFLAGS="-O2"
-  LIBDIRSUFFIX=""
   CARGOTARGET=""
 fi
 
 set -e
 
+LIBSQL_REV=ab8a7516c7d32d6fdd0f68d59956c6233f9f11d4
+
 rm -rf $PKG
 mkdir -p $TMP $PKG $OUTPUT
 cd $TMP
 rm -rf $PRGNAM-$VERSION
-tar xvf $CWD/$PRGNAM-$VERSION.tar.gz
+rm -rf $TMP/libsql-$LIBSQL_REV
+tar xvf $CWD/$PRGNAM-$VERSION.tar.gz  --no-same-owner
+tar xf $CWD/libsql-$LIBSQL_REV.tar.gz --no-same-owner
 cd $PRGNAM-$VERSION
 
-# build offline
-# configuration tells cargo to use the configured directory
-# for dependencies instead of downloading from crates.io
+sed -i "s|^libsql = { git = \"https://github.com/pnpm/libsql\", rev = \"$LIBSQL_REV\" }|libsql = { path = \"$TMP/libsql-$LIBSQL_REV/libsql\" }|" Cargo.toml
+
 mkdir -p .cargo
 cat << EOF >> .cargo/config.toml
 [source.crates-io]
+registry = 'https://github.com/rust-lang/crates.io-index'
 replace-with = 'vendored-sources'
 
-[source."git+https://github.com/pnpm/node-semver-rs?rev=1ae976a0023b4dec80b1a5411ccee8343f91320e"]
+[source."git+https://github.com/pnpm/node-semver-rs?rev=3d74d6b7f4de1de2006cf2f7663aac09de65b1f6"]
 git = "https://github.com/pnpm/node-semver-rs"
-rev = "1ae976a0023b4dec80b1a5411ccee8343f91320e"
+rev = "3d74d6b7f4de1de2006cf2f7663aac09de65b1f6"
+replace-with = "vendored-sources"
+
+[source."git+https://github.com/pnpm/dashmap?rev=4401b5c0b2626266dd5d5a9202677bca8b53e57a"]
+git = "https://github.com/pnpm/dashmap"
+rev = "4401b5c0b2626266dd5d5a9202677bca8b53e57a"
 replace-with = "vendored-sources"
 
 [source.vendored-sources]
-directory = '$(pwd)/vendor'
+directory = '$(pwd)/cargo-vendor'
 EOF
 
-# deps and versions come from Cargo.lock
-mkdir vendor
+mkdir -p cargo-vendor
 (
-  cd vendor
+  cd cargo-vendor
 
   grep -h -A 3 "\[\[package\]\]" $(find ../ -maxdepth 1 -mindepth 1 -name Cargo.lock | tr '\n' ' ') | \
     sed 's/[[:space:]]*=[[:space:]]*/=/g;s/^--//;s/^\[\[/--\n[[/' | \
@@ -114,17 +111,23 @@ mkdir vendor
     ver="$(printf "%s\n" "$dep" | cut -d= -f2)"
     dep="$(printf "%s\n" "$dep" | cut -d= -f1)"
 
+    case "$dep" in
+      libsql|libsql-*|libsql_replication) continue ;;
+    esac
+
     if [ "$dep" = "node-semver" ] ; then
-      ver=1ae976a0023b4dec80b1a5411ccee8343f91320e
-      tar -xf $CWD/node-semver-rs-$ver.tar.gz
+      ver=3d74d6b7f4de1de2006cf2f7663aac09de65b1f6
+      tar -xf $CWD/node-semver-rs-$ver.tar.gz  --no-same-owner
       mv node-semver-rs-$ver $dep-$ver
+    elif [ "$dep" = "dashmap" ] ; then
+      ver=4401b5c0b2626266dd5d5a9202677bca8b53e57a
+      tar -xf $CWD/dashmap-$ver.tar.gz  --no-same-owner
     else
-      tar xvf $CWD/$dep-$ver.crate
+      tar xvf $CWD/$dep-$ver.crate  --no-same-owner
     fi
 
     touch $dep-$ver/.cargo-ok
 
-    # generate checksum
     {
       printf "{\n"
       printf '    "files": {\n'
@@ -139,6 +142,8 @@ mkdir vendor
 
       if [ "$dep" = "node-semver" ] ; then
         sha256sum "$CWD/node-semver-rs-$ver.tar.gz" | cut -f1 -d' ' | sed 's/$/"/'
+      elif [ "$dep" = "dashmap" ] ; then
+        sha256sum "$CWD/dashmap-$ver.tar.gz" | cut -f1 -d' ' | sed 's/$/"/'
       else
         sha256sum "$CWD/$dep-$ver.crate" | cut -f1 -d' ' | sed 's/$/"/'
       fi
@@ -148,12 +153,9 @@ mkdir vendor
   done
 )
 
-chown -R root:root .
-find -L . \
- \( -perm 777 -o -perm 775 -o -perm 750 -o -perm 711 -o -perm 555 \
-  -o -perm 511 \) -exec chmod 755 {} \; -o \
- \( -perm 666 -o -perm 664 -o -perm 640 -o -perm 600 -o -perm 444 \
-  -o -perm 440 -o -perm 400 \) -exec chmod 644 {} \;
+find . ! -type l    -a \( \
+  \(     -perm /111 -a ! -perm 755 -a -exec chmod -f 755 {} + \) -o \
+  \(   ! -perm /111 -a ! -perm 644 -a -exec chmod -f 644 {} + \) \)
 
 export PATH="/opt/rust/bin:$PATH"
 if [ -z "$LD_LIBRARY_PATH" ]; then
@@ -167,8 +169,8 @@ CFLAGS="$SLKCFLAGS" \
 CXXFLAGS="$SLKCFLAGS" \
 cargo build --offline --release --package $PRGNAM-cli --bin $PRGNAM $CARGOTARGET
 
-mkdir -p $PKG/usr/bin/
-find target -name $PRGNAM -exec install -m 755 {} $PKG/usr/bin/$PRGNAM \;
+mkdir -p $PKG/usr/bin
+find target -name $PRGNAM -exec install -s -m 755 {} $PKG/usr/bin \;
 
 # match some shell scripts from upstream
 cat << EOF >>  $PKG/usr/bin/pn
@@ -184,9 +186,6 @@ EOF
 done
 
 chmod 0755 $PKG/usr/bin/*
-
-find $PKG -print0 | xargs -0 file | grep -e "executable" -e "shared object" | grep ELF \
-  | cut -f 1 -d : | xargs strip --strip-unneeded 2> /dev/null || true
 
 install -D -m644 <($PKG/usr/bin/$PRGNAM completion bash) $PKG/usr/share/bash-completion/completions/$PRGNAM
 install -D -m644 <($PKG/usr/bin/$PRGNAM completion fish) $PKG/usr/share/fish/vendor_completions.d/$PRGNAM.fish
