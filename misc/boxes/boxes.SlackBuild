@@ -26,10 +26,12 @@
 cd $(dirname $0) ; CWD=$(pwd)
 
 PRGNAM=boxes
-VERSION=${VERSION:-2.3.1}
+VERSION=${VERSION:-2.3.2}
 BUILD=${BUILD:-1}
 TAG=${TAG:-_SBo}
 PKGTYPE=${PKGTYPE:-tgz}
+
+UNISTRING=${UNISTRING:-1.4.2}
 
 if [ -z "$ARCH" ]; then
   case "$( uname -m )" in
@@ -53,16 +55,12 @@ OUTPUT=${OUTPUT:-/tmp}
 
 if [ "$ARCH" = "i586" ]; then
   SLKCFLAGS="-O2 -march=i586 -mtune=i686"
-  LIBDIRSUFFIX=""
 elif [ "$ARCH" = "i686" ]; then
   SLKCFLAGS="-O2 -march=i686 -mtune=i686"
-  LIBDIRSUFFIX=""
 elif [ "$ARCH" = "x86_64" ]; then
   SLKCFLAGS="-O2 -fPIC"
-  LIBDIRSUFFIX="64"
 else
   SLKCFLAGS="-O2"
-  LIBDIRSUFFIX=""
 fi
 
 set -e
@@ -70,17 +68,39 @@ set -e
 rm -rf $PKG
 mkdir -p $TMP $PKG $OUTPUT
 cd $TMP
-rm -rf $PRGNAM-$VERSION
-tar xvf $CWD/$PRGNAM-$VERSION.tar.gz || tar xvf $CWD/v$VERSION.tar.gz
-cd $PRGNAM-$VERSION
-chown -R root:root .
-find -L . \
- \( -perm 777 -o -perm 775 -o -perm 750 -o -perm 711 -o -perm 555 \
-  -o -perm 511 \) -exec chmod 755 {} \; -o \
- \( -perm 666 -o -perm 664 -o -perm 640 -o -perm 600 -o -perm 444 \
-  -o -perm 440 -o -perm 400 \) -exec chmod 644 {} \;
+rm -rf $PRGNAM-$VERSION libunistring-$UNISTRING unistring
+tar xvf $CWD/$PRGNAM-$VERSION.tar.gz --no-same-owner
 
-make GLOBALCONF=/etc/boxes-config
+# boxes needs libunistring >= 1.0, if the system one is older
+# link a static copy
+UNI_CFLAGS=""
+UNI_LDFLAGS=""
+if ! grep -q uc_is_property_emoji /usr/include/unictype.h ; then
+  tar xvf $CWD/libunistring-$UNISTRING.tar.xz --no-same-owner
+  cd libunistring-$UNISTRING
+  CFLAGS="$SLKCFLAGS" \
+  ./configure \
+    --prefix=$TMP/unistring \
+    --libdir=$TMP/unistring/lib \
+    --enable-static \
+    --disable-shared \
+    --with-pic
+  make
+  make install
+  cd ..
+  UNI_CFLAGS="-I$TMP/unistring/include"
+  UNI_LDFLAGS="-L$TMP/unistring/lib"
+fi
+
+cd $PRGNAM-$VERSION
+find . ! -type l    -a \( \
+  \(     -perm /111 -a ! -perm 755 -a -exec chmod -f 755 {} + \) -o \
+  \(   ! -perm /111 -a ! -perm 644 -a -exec chmod -f 644 {} + \) \)
+
+make \
+  GLOBALCONF=/etc/boxes-config \
+  CFLAGS_ADDTL="$UNI_CFLAGS" \
+  LDFLAGS_ADDTL="$UNI_LDFLAGS"
 
 mkdir -p $PKG/usr/bin
 cp out/boxes $PKG/usr/bin/
