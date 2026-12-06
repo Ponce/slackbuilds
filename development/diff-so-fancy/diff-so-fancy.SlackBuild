@@ -3,6 +3,7 @@
 # Slackware build script for diff-so-fancy
 
 # Copyright 2024  Dimitar Nikov, Alfreton, United Kingdom
+# Modified and now maintained by B. Watson <urchlay@slackware.uk>
 # All rights reserved.
 #
 # Redistribution and use of this script, with or without modification, is
@@ -22,14 +23,29 @@
 #  OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
 #  ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+# 20261205 bkw:
+# - take over maintenance.
+# - use upstream source, not a repackaged .deb.
+# - update for v1.4.14.
+# - include upstream's documentation in the package.
+# - get rid of useless doinst.sh (this is not a GUI application).
+
+# TODO: find out what (if anything) diff-so-fancy.plugin.zsh actually
+# does. I don't use zsh, but it doesn't look like this does much. It's
+# not a completion script.
+
+# Note: although the description says it makes diffs "human-readable",
+# the default colors look like angry fruit salad, hard for me to read.
+# Still, it's configurable, users can de-uglify it.
+
 cd $(dirname $0) ; CWD=$(pwd)
 
 PRGNAM=diff-so-fancy
-VERSION=${VERSION:-1.4.4}
+VERSION=${VERSION:-1.4.14}
 BUILD=${BUILD:-1}
 TAG=${TAG:-_SBo}
 PKGTYPE=${PKGTYPE:-tgz}
-ARCH="noarch"
+ARCH=noarch
 
 if [ ! -z "${PRINT_PACKAGE_NAME}" ]; then
   echo "$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE"
@@ -44,31 +60,35 @@ set -e
 
 rm -rf $PKG
 mkdir -p $TMP $PKG $OUTPUT
-cd $PKG
-ar p $CWD/${PRGNAM}_${VERSION}-1ubuntu1_all.deb data.tar.xz | tar -xvJ
+cd $TMP
+rm -rf $PRGNAM-$VERSION
+tar xvf $CWD/$PRGNAM-$VERSION.tar.gz --no-same-owner
+cd $PRGNAM-$VERSION
+find . ! -type l    -a \( \
+  \(     -perm /111 -a ! -perm 755 -a -exec chmod -f 755 {} + \) -o \
+  \(   ! -perm /111 -a ! -perm 644 -a -exec chmod -f 644 {} + \) \)
 
-chown -R root:root .
-find -L . \
- \( -perm 777 -o -perm 775 -o -perm 750 -o -perm 711 -o -perm 555 \
-  -o -perm 511 \) -exec chmod 755 {} \; -o \
- \( -perm 666 -o -perm 664 -o -perm 640 -o -perm 600 -o -perm 444 \
-  -o -perm 440 -o -perm 400 \) -exec chmod 644 {} \;
+# 20261205 bkw: search for the perl module in the specific dir where
+# we install it, below.
+sed -i \
+  -e '/^use Cwd/d' \
+  -e '/^use lib/s,.*,use lib "/usr/share/diff-so-fancy";,' \
+  $PRGNAM
 
-find $PKG -print0 | xargs -0 file | grep -e "executable" -e "shared object" | grep ELF \
-  | cut -f 1 -d : | xargs strip --strip-unneeded 2> /dev/null || true
-
-rm -fr $PKG/usr/share/doc
-
-mkdir -p $PKG/usr/doc/$PRGNAM-$VERSION
-cat $CWD/$PRGNAM.SlackBuild > $PKG/usr/doc/$PRGNAM-$VERSION/$PRGNAM.SlackBuild
+install -D $PRGNAM $PKG/usr/bin/$PRGNAM
+install -D lib/DiffHighlight.pm $PKG/usr/share/$PRGNAM/DiffHighlight.pm
 
 mkdir -p $PKG/usr/man/man1
-mv $PKG/usr/share/man/man1/$PRGNAM.1.gz $PKG/usr/man/man1
-rm -fr $PKG/usr/share/man
+gzip -9c < docs/$PRGNAM.1 > $PKG/usr/man/man1/$PRGNAM.1.gz
+
+PKGDOC=$PKG/usr/doc/$PRGNAM-$VERSION
+mkdir -p $PKGDOC
+rm -f docs/*.1 docs/unit-tests.md # don't need these in the doc dir.
+cp -a LICENSE* README* docs/* $PKGDOC
+cat $CWD/$PRGNAM.SlackBuild > $PKGDOC/$PRGNAM.SlackBuild
 
 mkdir -p $PKG/install
 cat $CWD/slack-desc > $PKG/install/slack-desc
-cat $CWD/doinst.sh > $PKG/install/doinst.sh
 
 cd $PKG
 /sbin/makepkg -l y -c n $OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE
