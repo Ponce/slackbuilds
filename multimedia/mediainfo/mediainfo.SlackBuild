@@ -29,14 +29,16 @@ cd $(dirname $0) ; CWD=$(pwd)
 PRGNAM=mediainfo
 VERSION=${VERSION:-26.10}
 SRCNAM=MediaInfo
-BUILD=${BUILD:-1}
+BUILD=${BUILD:-2}
 TAG=${TAG:-_SBo}
 PKGTYPE=${PKGTYPE:-tgz}
 
-# CLI is built by default, GUI is autodetected
+# CLI and GUI are built by default
 # Either can be disabled by passing the variable with "no"
+# The GUI defaults to Qt, but wxGTK3 can still be used with WX=yes
 CLI=${CLI:-yes}
-if [ -e /usr/bin/wx-config ]; then GUI=${GUI:-yes}; else GUI=${GUI:-no}; fi
+GUI=${GUI:-yes}
+WX=${WX:-no}
 
 # Clear the document variables to make sure it works
 CLIDOC=""
@@ -104,7 +106,6 @@ if [ "$CLI" == "yes" ]; then
 
   CFLAGS="$SLKCFLAGS" \
   CXXFLAGS="$SLKCFLAGS" \
-
   ./configure \
     --prefix=/usr \
     --libdir=/usr/lib${LIBDIRSUFFIX} \
@@ -125,41 +126,63 @@ if [ "$CLI" == "yes" ]; then
   CLIDOC=History_CLI.txt
 fi
 
-# Make compiling the GUI optional -- requires wxGTK3
+# Make compiling the GUI optional (defaults to Qt5; pass WX=yes for wxGTK3)
 if [ "$GUI" == "yes" ]; then
 
-  # Error out if missing WxWidgets/wxPython rather than try downloading and compiling it
-  cd Project/GNU/GUI
-  sed -i 's|WxWidgets not yet compiled, try to compile|wxGTK3 not found. Please install first.|' configure.ac
-  sed -i 's|WxBuiltInCompile$|with_wxwidgets="no"|g' configure.ac
+  # Allow overriding the default qt GUI version with WxWidgets
+  # Requires libraries/wxGTK3/
+  if [ "$WX" == "yes" ] && [ -e /usr/bin/wx-config ]; then
 
-  ./autogen.sh
+    # Error out if missing WxWidgets/wxPython rather than try downloading and compiling it
+    cd Project/GNU/GUI
+    sed -i 's|WxWidgets not yet compiled, try to compile|wxGTK3 not found. Please install first.|' configure.ac
+    sed -i 's|WxBuiltInCompile$|with_wxwidgets="no"|g' configure.ac
 
-  ./configure \
-    --prefix=/usr \
-    --libdir=/usr/lib${LIBDIRSUFFIX} \
-    --sysconfdir=/etc \
-    --localstatedir=/var \
-    --mandir=/usr/man \
-    --infodir=/usr/info \
-    --docdir=/usr/doc/$PRGNAM-$VERSION \
-    --localedir=/usr/share/locale \
-    --disable-static \
-    --enable-shared \
-    --build=$ARCH-slackware-linux
+    ./autogen.sh
 
-  make
-  make install DESTDIR=$PKG
-  cd -
+    ./configure \
+      --prefix=/usr \
+      --libdir=/usr/lib${LIBDIRSUFFIX} \
+      --sysconfdir=/etc \
+      --localstatedir=/var \
+      --mandir=/usr/man \
+      --infodir=/usr/info \
+      --docdir=/usr/doc/$PRGNAM-$VERSION \
+      --localedir=/usr/share/locale \
+      --disable-static \
+      --enable-shared \
+      --build=$ARCH-slackware-linux
 
-  # We need an icon file
-  install -D -m 0644 Source/Resource/Image/MediaInfo.png \
-                     $PKG/usr/share/pixmaps/mediainfo.png
+    make
+    make install DESTDIR=$PKG
+    cd -
 
-  # Manually install the .desktop file
-  install -D -m 0644 Project/GNU/GUI/mediainfo-gui.desktop \
-                     $PKG/usr/share/applications/mediainfo-gui.desktop
+    # We need an icon file
+    install -D -m 0644 Source/Resource/Image/MediaInfo.png \
+                       $PKG/usr/share/pixmaps/mediainfo.png
 
+    # Manually install the .desktop file
+    install -D -m 0644 Project/GNU/GUI/mediainfo-gui.desktop \
+                       $PKG/usr/share/applications/mediainfo-gui.desktop
+
+  else
+
+    if [ "$WX" == "yes" ]; then
+      echo "WARNING: WX=yes was requested but wxGTK3 was not found. Falling back to QT."
+    fi
+
+    # Patch to allow proper desktop integration with the qt version
+    # https://github.com/MediaArea/MediaInfo/pull/1354
+    patch -p1 < $CWD/qt-desktop-integration.patch
+
+    cd Project/QMake/GUI
+
+    qmake QMAKE_CXXFLAGS+="$SLKCFLAGS"
+    make
+    make install INSTALL_ROOT=$PKG
+
+    cd -
+  fi
   GUIDOC=History_GUI.txt
 fi
 
