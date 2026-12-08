@@ -1,6 +1,8 @@
+SDL3
 jollygood
 jg-bsnes
 jg-cega
+jg-cen64
 jg-gambatte
 jg-genplus
 jg-jollycv
@@ -10,6 +12,7 @@ jg-mgba
 jg-nestopia
 jg-picodrive
 jg-prosystem
+cmake-opt
 rgbds
 jg-sameboy
 jg-vecx
