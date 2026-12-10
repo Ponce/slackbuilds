@@ -1,10 +1,10 @@
 # Configuring Slackware for Podman
 
-Slackware 15.0 uses cgroups v1 but Podman requires cgroups v2.
-Before you can use Podman, you must make changes to `/etc/rc.d/rc.S`,
-`/etc/rc.d/rc.local`, and your bootloader configuration.
+Podman requires cgroups v2, but Slackware mounts cgroups v1 by default.
+Before you can use Podman, you must switch to cgroups v2 and make the
+root (`/`) directory a shared mount.
 
-First, verify that your system uses cgroups v1:
+First, check which cgroups version your system uses:
 
 ```
 $ stat -fc %T /sys/fs/cgroup/
@@ -12,69 +12,34 @@ $ stat -fc %T /sys/fs/cgroup/
 
 * If this command returns `tmpfs` then you are using cgroups v1
 * If this command returns `cgroup2fs` then you are already using
-  cgroups v2 and you can skip down to User Configuration
+  cgroups v2 and you can skip down to the rc.local step
 
-You can make the required configuration changes by running the
-`set-cgroup-v2.sh` script, included with this SlackBuild in the
-`/usr/doc/podman-@VERSION@` directory.
+You can make the required configuration changes by running, as root,
+the `set-cgroup-2.sh` script included in `/usr/doc/podman-@VERSION@`,
+then rebooting. If you'd rather make the changes manually, here are the
+required steps:
 
-If the script fails, or you'd rather make the changes manually, then
-here are the required steps:
+### /etc/default/cgroups
 
-### Bootloader
-
-You must append `cgroup_no_v1=all` to your kernel arguments at boot time.
-
-If you use elilo, then add `cgroup_no_v1=all` to the end of the `append`
-line in `/boot/efi/EFI/Slackware/elilo.conf`.
-For example:
+`rc.S` reads `/etc/default/cgroups` at boot. Set:
 
 ```
-image=vmlinuz
-        label=vmlinuz
-        initrd=initrd.gz
-        read-only
-        append="root=/dev/nvme0n1p2 vga=normal ro cgroup_no_v1=all"
+CGROUPS_VERSION=2
 ```
 
-If you use lilo, then add `cgroup_no_v1=all` to the end of the `append`
-line (uncomment it, as necessary) in `/etc/lilo.conf`.
-For example:
+It is also recommended to set these, so that containers get resource
+controllers and rootless delegation works:
 
 ```
-append="cgroup_no_v1=all"
+CGROUP_V2_MOUNT_OPTS="-o nsdelegate,memory_recursiveprot"
+CGROUP_V2_CONTROLLERS="cpuset io memory pids"
 ```
 
-Then run `lilo`:
+Leave `cpu` out of `CGROUP_V2_CONTROLLERS` unless you have read the
+real-time scheduling warning in that file.
 
-```
-$ sudo lilo
-```
-
-If you use GRUB, then add `cgroup_no_v1=all` to the end of the
-`GRUB_CMDLINE_LINUX_DEFAULT` option in `/etc/default/grub`.
-For example:
-
-```
-GRUB_CMDLINE_LINUX_DEFAULT="cgroup_no_v1=all"
-```
-
-Then run `grub-mkconfig:
-
-```
-$ grub-mkconfig -o /boot/grub/grub.cfg
-```
-
-### rc.S 
-
-You must patch `rc.S` for cgroups.
-There's a diff included with this SlackBuild in `/usr/doc/podman-@VERSION@`.
-Review the diff to see the changes, then run `patch`:
-
-```
-$ patch -s -N --no-backup-if-mismatch \
-  -p0 /etc/rc.d/rc.S < /usr/doc/podman-@VERSION@/cgroups2.patch
-```
+Note that `rc.cgconfig` and `rc.cgred` (libcgroup) do not work with
+cgroups v2. No kernel arguments or `rc.S` changes are needed.
 
 ### rc.local
 
@@ -88,7 +53,7 @@ $ sudo sh -c \
 
 ### Reboot
 
-A reboot is required so your new kernel arguments are used.
+A reboot is required to switch the cgroups version.
 Once you've rebooted, your Slackware system is ready to run Podman.
 
 However, your user still requires configuration.
