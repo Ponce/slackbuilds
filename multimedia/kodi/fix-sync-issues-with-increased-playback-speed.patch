@@ -1,0 +1,473 @@
+jbhansen@febtober:~/sbo-github$ git diff
+diff --git a/multimedia/kodi/kodi.SlackBuild b/multimedia/kodi/kodi.SlackBuild
+index 8b1995bc68..47c3293ee0 100644
+--- a/multimedia/kodi/kodi.SlackBuild
++++ b/multimedia/kodi/kodi.SlackBuild
+@@ -3,7 +3,7 @@
+ # Slackware build script for kodi
+ 
+ # Copyright 2009-2018 Larry Hajali <larryhaja[at]gmail[dot]com>
+-# Copyright 2022-2025 Jeremy Hansen <jebrhansen+SBo@gmail.com>
++# Copyright 2022-2026 Jeremy Hansen <jebrhansen+SBo@gmail.com>
+ # All rights reserved.
+ #
+ # Redistribution and use of this script, with or without modification, is
+@@ -29,7 +29,7 @@ PRGNAM=kodi
+ SRCNAM=xbmc
+ CODNAM=Omega
+ VERSION=${VERSION:-21.3}
+-BUILD=${BUILD:-1}
++BUILD=${BUILD:-2}
+ TAG=${TAG:-_SBo}
+ PKGTYPE=${PKGTYPE:-tgz}
+ 
+@@ -103,6 +103,9 @@ if [ -f /usr/bin/shairplay ] ; then AIRPLAY=ON; else AIRPLAY=OFF; fi
+ PLATFORM="x11 gbm"
+ if pkg-config --exists wayland-client++; then PLATFORM="$PLATFORM wayland"; fi
+ 
++patch -p1 < $CWD/27911.patch
++patch -p1 < $CWD/30471.patch
++
+ mkdir -p $TMP/$PRGNAM-build
+ cd $TMP/$PRGNAM-build
+ 
+jbhansen@febtober:~/sbo-github$ cd multimedia/kodi/
+jbhansen@febtober:~/sbo-github/multimedia/kodi$ git diff .
+diff --git a/multimedia/kodi/kodi.SlackBuild b/multimedia/kodi/kodi.SlackBuild
+index 8b1995bc68..47c3293ee0 100644
+--- a/multimedia/kodi/kodi.SlackBuild
++++ b/multimedia/kodi/kodi.SlackBuild
+@@ -3,7 +3,7 @@
+ # Slackware build script for kodi
+ 
+ # Copyright 2009-2018 Larry Hajali <larryhaja[at]gmail[dot]com>
+-# Copyright 2022-2025 Jeremy Hansen <jebrhansen+SBo@gmail.com>
++# Copyright 2022-2026 Jeremy Hansen <jebrhansen+SBo@gmail.com>
+ # All rights reserved.
+ #
+ # Redistribution and use of this script, with or without modification, is
+@@ -29,7 +29,7 @@ PRGNAM=kodi
+ SRCNAM=xbmc
+ CODNAM=Omega
+ VERSION=${VERSION:-21.3}
+-BUILD=${BUILD:-1}
++BUILD=${BUILD:-2}
+ TAG=${TAG:-_SBo}
+ PKGTYPE=${PKGTYPE:-tgz}
+ 
+@@ -103,6 +103,9 @@ if [ -f /usr/bin/shairplay ] ; then AIRPLAY=ON; else AIRPLAY=OFF; fi
+ PLATFORM="x11 gbm"
+ if pkg-config --exists wayland-client++; then PLATFORM="$PLATFORM wayland"; fi
+ 
++patch -p1 < $CWD/27911.patch
++patch -p1 < $CWD/30471.patch
++
+ mkdir -p $TMP/$PRGNAM-build
+ cd $TMP/$PRGNAM-build
+ 
+jbhansen@febtober:~/sbo-github/multimedia/kodi$ cat 27911.patch 
+From 0f924b7b94b954a195667da04bc8cdd74b4c8909 Mon Sep 17 00:00:00 2001
+From: zack lin <chickentornado@gmail.com>
+Date: Mon, 16 Feb 2026 11:25:00 +0800
+Subject: [PATCH 1/6] [VideoPlayer] Fix audio deadlock in AddPackets timeout
+ calculation
+
+The timeout in CAudioSinkAE::AddPackets multiplied an accumulated
+absolute timestamp by ClockSpeed, a dimensional error. When ClockSpeed
+dropped below 1.0 (sync adjustments, buffering at speed=0), the
+computed timeout fell into the past, causing immediate false timeouts.
+
+This produced audio deadlocks when seeking at tempo >1.0x, and
+intermittent audio dropouts during normal 1.0x playback after ~30+
+minutes when routine sync corrections momentarily reduced ClockSpeed.
+
+Replace the playback-clock-based timeout with a steady_clock wall-clock
+deadline that is independent of playback speed.
+---
+ xbmc/cores/VideoPlayer/AudioSinkAE.cpp | 17 ++++++++++-------
+ 1 file changed, 10 insertions(+), 7 deletions(-)
+
+diff --git a/xbmc/cores/VideoPlayer/AudioSinkAE.cpp b/xbmc/cores/VideoPlayer/AudioSinkAE.cpp
+index b8c40463375fb..3ed6a3ed8f2de 100644
+--- a/xbmc/cores/VideoPlayer/AudioSinkAE.cpp
++++ b/xbmc/cores/VideoPlayer/AudioSinkAE.cpp
+@@ -117,12 +117,15 @@ unsigned int CAudioSinkAE::AddPackets(const DVDAudioFrame &audioframe)
+     m_syncError = 0.0;
+   }
+ 
+-  // Calculate a timeout when this definitely should be done
+-  double timeout;
+-  timeout  = DVD_SEC_TO_TIME(m_pAudioStream->GetDelay()) + audioframe.duration;
+-  timeout += DVD_SEC_TO_TIME(1.0);
+-  timeout += m_pClock->GetAbsoluteClock();
+-  timeout *= m_pClock->GetClockSpeed();
++  // Use wall-clock deadline independent of playback speed (fixes dimensional error
++  // where multiplying an absolute timestamp by ClockSpeed caused immediate false
++  // timeouts when speed dropped below 1.0 during sync adjustments or buffering).
++  // Safety margin accounts for I/O latency and audio engine processing on slow hardware.
++  constexpr double SAFETY_MARGIN_SECS = 2.0;
++  auto deadline =
++      std::chrono::steady_clock::now() +
++      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::duration<double>(
++          m_pAudioStream->GetDelay() + audioframe.duration / DVD_TIME_BASE + SAFETY_MARGIN_SECS));
+ 
+   unsigned int total = audioframe.nb_frames - audioframe.framesOut;
+   unsigned int frames = total;
+@@ -145,7 +148,7 @@ unsigned int CAudioSinkAE::AddPackets(const DVDAudioFrame &audioframe)
+     if (frames <= 0)
+       break;
+ 
+-    if (copied == 0 && timeout < m_pClock->GetAbsoluteClock())
++    if (copied == 0 && std::chrono::steady_clock::now() >= deadline)
+     {
+       CLog::Log(LOGERROR, "CDVDAudio::AddPacketsRenderer - timeout adding data to renderer");
+       break;
+
+From 5e1aeeb195cb71f9549b1efb34553f06ef4413b9 Mon Sep 17 00:00:00 2001
+From: zack lin <chickentornado@gmail.com>
+Date: Tue, 17 Feb 2026 18:10:03 +0800
+Subject: [PATCH 2/6] [ActiveAE] Fix buffer duration calculation for tempo
+ playback
+
+Buffer duration was divided by ResampleRatio instead of multiplied,
+causing a 1.69x overestimation at 1.3x tempo. This made flow control
+prematurely throttle input (thinking the buffer was full at ~0.24s
+instead of the 0.4s target) and caused the sync logic to drop samples
+(thinking audio was late). After a seek flushed the buffer, this
+created a stutter/deadlock cycle.
+
+Fix: change / to * in GetDelay, GetSyncInfo, and GetCacheTime so that
+OutputDuration = InputDuration * ResampleRatio (where RR < 1.0 means
+faster playback).
+---
+ xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
+index 6a617680a54e6..f70321730b70c 100644
+--- a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
++++ b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
+@@ -163,7 +163,7 @@ void CEngineStats::GetDelay(AEDelayStatus& status, CActiveAEStream *stream)
+     {
+       std::unique_lock lock(stream->m_statsLock);
+       float buffertime = static_cast<float>(str.m_bufferedTime) + stream->m_bufferedTime;
+-      status.delay += static_cast<double>(buffertime) / str.m_resampleRatio;
++      status.delay += static_cast<double>(buffertime) * str.m_resampleRatio;
+       return;
+     }
+   }
+@@ -189,7 +189,7 @@ void CEngineStats::GetSyncInfo(CAESyncInfo& info, CActiveAEStream *stream)
+     {
+       std::unique_lock lock(stream->m_statsLock);
+       float buffertime = static_cast<float>(str.m_bufferedTime) + stream->m_bufferedTime;
+-      status.delay += static_cast<double>(buffertime) / str.m_resampleRatio;
++      status.delay += static_cast<double>(buffertime) * str.m_resampleRatio;
+       info.delay = status.GetDelay();
+       info.error = str.m_syncError;
+       info.errortime = str.m_errorTime;
+@@ -211,7 +211,7 @@ float CEngineStats::GetCacheTime(CActiveAEStream *stream)
+     {
+       std::unique_lock lock(stream->m_statsLock);
+       float buffertime = static_cast<float>(str.m_bufferedTime) + stream->m_bufferedTime;
+-      delay += buffertime / static_cast<float>(str.m_resampleRatio);
++      delay += buffertime * static_cast<float>(str.m_resampleRatio);
+       break;
+     }
+   }
+
+From fad5e7fa421003087342e4559e1e1699c153091e Mon Sep 17 00:00:00 2001
+From: zack lin <chickentornado@gmail.com>
+Date: Wed, 18 Feb 2026 05:33:26 +0800
+Subject: [PATCH 3/6] [ActiveAE] Fix audio stutter and timeout on multiple
+ seeks Fixes an issue where the audio sync servo becomes unresponsive after
+ multiple backward seeks at high tempo (e.g., 1.3x), leading to buffer
+ timeouts and playback stalls.
+
+**Root Cause**: `SFlushStream` failed to reset `m_errorInterval` and `m_lastPts`, causing false "Messy Timestamp" detection which inflated the error interval and crippled the servo.
+**Fix**: Explicitly reset `m_lastPts`, `m_lastPtsJump`, and `m_errorInterval` in `SFlushStream`.
+---
+ xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
+index f70321730b70c..9496eb2001caa 100644
+--- a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
++++ b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
+@@ -1557,6 +1557,11 @@ void CActiveAE::SFlushStream(CActiveAEStream *stream)
+   stream->m_syncError.Flush();
+   stream->ResetFreeBuffers();
+ 
++  // Reset Logic State Variables to revive Servo
++  stream->m_lastPts = 0.0;
++  stream->m_lastPtsJump = 0.0;
++  stream->m_errorInterval = std::chrono::milliseconds(1000);
++
+   // flush the engine if we only have a single stream
+   if (m_streams.size() == 1)
+   {
+
+From d26caad6173e8cb149292480e7ad88f70adf1b3f Mon Sep 17 00:00:00 2001
+From: zack lin <chickentornado@gmail.com>
+Date: Thu, 19 Feb 2026 09:14:13 +0800
+Subject: [PATCH 4/6] [ActiveAE] Fix deadlock when seeking at 1.3x tempo
+
+When seeking at non-standard tempos (e.g., 1.3x), the processing buffer's
+resample ratio is not reset during flush. This causes SFlushStream to
+cache a stale ratio (e.g., 1.35) into StreamStats via UpdateStream.
+
+VideoPlayer queries this stale ratio via GetDelay immediately after flush,
+leading to incorrect duration calculations and a SYNC_WAITSYNC deadlock.
+
+This fix synchronously resets m_resampleIntegral and forces the buffer's
+resample ratio to 1.0 in SFlushStream before UpdateStream is called,
+ensuring StreamStats caches a clean state.
+---
+ xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
+index 9496eb2001caa..2bf29bb482811 100644
+--- a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
++++ b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
+@@ -1562,6 +1562,14 @@ void CActiveAE::SFlushStream(CActiveAEStream *stream)
+   stream->m_lastPtsJump = 0.0;
+   stream->m_errorInterval = std::chrono::milliseconds(1000);
+ 
++  // Synchronously reset servo state to prevent stale cache interaction.
++  // This MUST be done before m_stats.UpdateStream(stream) is called.
++  stream->m_resampleIntegral = 0.0;
++  if (stream->m_processingBuffers)
++  {
++    stream->m_processingBuffers->SetRR(1.0, m_settings.atempoThreshold);
++  }
++
+   // flush the engine if we only have a single stream
+   if (m_streams.size() == 1)
+   {
+
+From 59da5ee1810fe2d744d41bdbd246f45d0012cef4 Mon Sep 17 00:00:00 2001
+From: zack lin <chickentornado@gmail.com>
+Date: Sun, 22 Feb 2026 09:24:51 +0800
+Subject: [PATCH 5/6] [ActiveAE] Fix audio sink deadlock when seeking with
+ non-standard tempo
+
+When seeking while playback tempo is modified (e.g. 1.3x), the Atempo filter can generate a 0-sample ghost packet with a stale, pre-seek PTS due to a tempo change filter recalculation occurring immediately after a flush.
+
+Because `IsEof()` is naturally false on a freshly initialized filter, this ghost packet bypassed the `m_drain` check and was propagated unconditionally into the final output queue. This outdated PTS caused [SyncStream()](ActiveAE.cpp) to calculate massive audio sync errors (-11k+ ms), ultimately starving the buffer cache and throwing fatal timeouts in `CDVDAudio::AddPacketsRenderer` that permanently froze the player.
+
+This commit adds a conditional guard at the final fallback output gate in `CActiveAEBufferPoolAtempo::ProcessBuffers()` to drop empty 0-sample packets. This properly prevents artificial sync errors and allows smooth recovery of post-seek audio.
+---
+ .../AudioEngine/Engines/ActiveAE/ActiveAEBuffer.cpp      | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEBuffer.cpp b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEBuffer.cpp
+index 2eb070b13faa6..ad375ea647ece 100644
+--- a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEBuffer.cpp
++++ b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEBuffer.cpp
+@@ -605,7 +605,14 @@ bool CActiveAEBufferPoolAtempo::ProcessBuffers()
+       // some methods like encode require completely filled packets
+       else if (!m_fillPackets || (m_procSample->pkt->nb_samples == m_procSample->pkt->max_nb_samples))
+       {
+-        m_outputSamples.push_back(m_procSample);
++        if (m_procSample->pkt->nb_samples == 0)
++        {
++          m_procSample->Return();
++        }
++        else
++        {
++          m_outputSamples.push_back(m_procSample);
++        }
+         m_procSample = nullptr;
+       }
+ 
+
+From dde568c8d9d8be64380313005aa51733761aac1d Mon Sep 17 00:00:00 2001
+From: zack lin <chickentornado@gmail.com>
+Date: Mon, 23 Feb 2026 10:19:06 +0800
+Subject: [PATCH 6/6] [ActiveAE] Fix audio stall and infinite loop during tempo
+ seek
+
+When seeking with a non-standard tempo (e.g., 1.3x), ActiveAE attempts to flush an unstarted FFmpeg atempo filter without providing any audio data. Because `m_started` is false, the EOF signal (nullptr) pushed to the filter is not successfully read back as an EOF state. Since `m_filterEof` remains permanently false, `CActiveAEBufferPoolAtempo::ProcessBuffers` bypasses the ChangeFilter block and loops infinitely, which locks the ActiveAE thread and spams "timeout adding data to renderer" errors.
+
+This commit resolves the issue by:
+1. Immediately setting `m_filterEof = true` when an unstarted filter receives a nullptr flush, correctly breaking the deadlock.
+2. Unconditionally returning 0-sample packets to the buffer pool at the first output gate in ProcessBuffers instead of only when draining, stopping structurally invalid ghost packets from blocking the sink queue.
+---
+ xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEBuffer.cpp | 5 +++--
+ xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEFilter.cpp | 6 ++++++
+ 2 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEBuffer.cpp b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEBuffer.cpp
+index ad375ea647ece..23d126199df28 100644
+--- a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEBuffer.cpp
++++ b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEBuffer.cpp
+@@ -587,10 +587,11 @@ bool CActiveAEBufferPoolAtempo::ProcessBuffers()
+         }
+ 
+         // check if draining is finished
+-        if (m_drain && m_procSample->pkt->nb_samples == 0)
++        if (m_procSample->pkt->nb_samples == 0)
+         {
+           m_procSample->Return();
+-          busy = false;
++          if (m_drain)
++            busy = false;
+         }
+         else
+           m_outputSamples.push_back(m_procSample);
+diff --git a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEFilter.cpp b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEFilter.cpp
+index 9c79d8740d9b5..35287e79ef43c 100644
+--- a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEFilter.cpp
++++ b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEFilter.cpp
+@@ -254,6 +254,12 @@ int CActiveAEFilter::ProcessFilter(uint8_t **dst_buffer, int dst_samples, uint8_
+       m_filterEof = true;
+       return -1;
+     }
++
++    if (!m_started)
++    {
++      m_filterEof = true;
++      return 0;
++    }
+   }
+ 
+   if (!m_hasData && m_started)
+jbhansen@febtober:~/sbo-github/multimedia/kodi$ cat 30471.patch 
+From 185239b7dfb4e7a7e5e51d7d5a28698854db00ee Mon Sep 17 00:00:00 2001
+From: Francesco Noacco <francesco.noacco2000@gmail.com>
+Date: Wed, 11 Nov 2026 21:30:46 +0100
+Subject: [PATCH 1/7] [ActiveAE] Measure the sync error in media time
+
+The buffer offset and the output delay are output time, but were
+subtracted from the media timestamp as is. With the clock running faster
+than real time, at a tempo or with sync to display, the error came out
+off by delay * (speed - 1), and jumped with every change of the delay.
+At 2x tempo on a 100 Hz display that left audio about 0.2 s late and
+made the error swing by tens of milliseconds between buffers.
+
+Convert the error back to output time where it is corrected by inserting
+silence or skipping samples, which corrected it speed times over.
+---
+ .../AudioEngine/Engines/ActiveAE/ActiveAE.cpp | 23 +++++++-----
+ .../Engines/ActiveAE/ActiveAEStream.cpp       | 10 ++++++
+ .../Engines/ActiveAE/ActiveAEStream.h         | 14 ++++++++
+ .../Engines/ActiveAE/test/CMakeLists.txt      |  3 +-
+ .../ActiveAE/test/TestActiveAEStream.cpp      | 35 +++++++++++++++++++
+ 5 files changed, 76 insertions(+), 9 deletions(-)
+ create mode 100644 xbmc/cores/AudioEngine/Engines/ActiveAE/test/TestActiveAEStream.cpp
+
+diff --git a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
+index a7b1190181fd5..e10f443a04fa2 100644
+--- a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
++++ b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
+@@ -2192,8 +2192,11 @@ bool CActiveAE::RunStages()
+       {
+         AEDelayStatus status;
+         m_stats.GetDelay(status);
+-        double pts = buf->timestamp - (buf->pkt_start_offset * 1000 / buf->pkt->config.sample_rate);
+-        double delay = status.GetDelay() * 1000;
++        // The offset and delay are output time, which covers media at the clock's speed
++        const double speed = (*it)->GetForwardClockSpeed();
++        double pts =
++            buf->timestamp - (buf->pkt_start_offset * 1000 / buf->pkt->config.sample_rate) * speed;
++        double delay = status.GetDelay() * 1000 * speed;
+         double playingPts = pts - delay;
+         double maxError = ((*it)->m_syncState == CAESyncInfo::SYNC_INSYNC) ? 1000 : 5000;
+         double error = playingPts - (*it)->m_pClock->GetClock();
+@@ -2716,6 +2719,8 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
+   }
+   else if (stream->m_syncState == CAESyncInfo::AESyncState::SYNC_ADJUST)
+   {
++    // The error is media time, output frames cover media at the clock's speed
++    const double speed = stream->GetForwardClockSpeed();
+     if (error > 0)
+     {
+       ret = m_silenceBuffers->GetFreeBuffer();
+@@ -2723,7 +2728,7 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
+       {
+         ret->pkt->nb_samples = 0;
+         ret->pkt->pause_burst_ms = 0;
+-        int framesToDelay = error / 1000 * ret->pkt->config.sample_rate;
++        int framesToDelay = error / speed / 1000 * ret->pkt->config.sample_rate;
+         if (framesToDelay > ret->pkt->max_nb_samples)
+           framesToDelay = ret->pkt->max_nb_samples;
+         if (m_mode == MODE_TRANSCODE)
+@@ -2746,8 +2751,9 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
+         }
+         else
+         {
+-          stream->m_syncError.Correction(-framesToDelay*1000/ret->pkt->config.sample_rate);
+-          error -= framesToDelay*1000/ret->pkt->config.sample_rate;
++          const double delayed = framesToDelay * 1000.0 / ret->pkt->config.sample_rate * speed;
++          stream->m_syncError.Correction(-delayed);
++          error -= delayed;
+           for(int i=0; i<ret->pkt->planes; i++)
+           {
+             memset(ret->pkt->data[i], 0, ret->pkt->linesize);
+@@ -2764,7 +2770,7 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
+     else
+     {
+       CSampleBuffer *buf = stream->m_processingBuffers->m_outputSamples.front();
+-      int framesToSkip = -error / 1000 * buf->pkt->config.sample_rate;
++      int framesToSkip = -error / speed / 1000 * buf->pkt->config.sample_rate;
+       if (framesToSkip > buf->pkt->nb_samples)
+         framesToSkip = buf->pkt->nb_samples;
+       if (m_mode == MODE_TRANSCODE)
+@@ -2792,8 +2798,9 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
+           memmove(buf->pkt->data[i], buf->pkt->data[i]+bytesToSkip, buf->pkt->linesize - bytesToSkip);
+         }
+         buf->pkt->nb_samples -= framesToSkip;
+-        stream->m_syncError.Correction((double)framesToSkip * 1000 / buf->pkt->config.sample_rate);
+-        error += (double)framesToSkip * 1000 / buf->pkt->config.sample_rate;
++        const double skipped = framesToSkip * 1000.0 / buf->pkt->config.sample_rate * speed;
++        stream->m_syncError.Correction(skipped);
++        error += skipped;
+       }
+     }
+ 
+diff --git a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEStream.cpp b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEStream.cpp
+index 8b24912ed0ef2..81c49ed9f4ef3 100644
+--- a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEStream.cpp
++++ b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEStream.cpp
+@@ -207,6 +207,16 @@ double CActiveAEStream::CalcResampleRatio(double error)
+   return ret;
+ }
+ 
++double CActiveAEStream::GetForwardClockSpeed() const
++{
++  return ForwardSpeed(m_pClock ? m_pClock->GetClockSpeed() : 1.0);
++}
++
++double CActiveAEStream::ForwardSpeed(double clockSpeed)
++{
++  return clockSpeed > 0.0 ? clockSpeed : 1.0;
++}
++
+ std::chrono::milliseconds CActiveAEStream::GetErrorInterval()
+ {
+   std::chrono::milliseconds ret = m_errorInterval;
+diff --git a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEStream.h b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEStream.h
+index 9cbf68407f27a..6a8829e7761a7 100644
+--- a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEStream.h
++++ b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEStream.h
+@@ -158,6 +158,20 @@ class CActiveAEStream : public IAEStream
+   void RemapBuffer();
+   double CalcResampleRatio(double error);
+   std::chrono::milliseconds GetErrorInterval();
++  /*!
++   * \brief The speed of the clock while it runs forward, 1.0 otherwise.
++   *
++   * Converts between output time and media time. Audio is paused while the clock doesn't run
++   * forward.
++   */
++  double GetForwardClockSpeed() const;
++  /*!
++   * \brief A clock speed if the clock runs forward, 1.0 otherwise.
++   *
++   * \param clockSpeed the speed of the clock, negative while rewinding
++   * \return the speed to convert between output time and media time at
++   */
++  static double ForwardSpeed(double clockSpeed);
+ 
+ public:
+   unsigned int GetSpace() override;
