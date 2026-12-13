@@ -1,0 +1,125 @@
+#!/bin/bash
+
+# Slackware build script for pantum-universal-driver
+
+# Copyright 2026 Pablo Romano <promano7@hotmail.com>
+# All rights reserved.
+#
+# Redistribution and use of this script, with or without modification, is
+# permitted provided that the following conditions are met:
+#
+# 1. Redistributions of this script must retain the above copyright
+#    notice, this list of conditions and the following disclaimer.
+#
+#  THIS SOFTWARE IS PROVIDED BY THE AUTHOR "AS IS" AND ANY EXPRESS OR IMPLIED
+#  WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+#  MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO
+#  EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+#  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+#  PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
+#  OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+#  WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+#  OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+#  ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+cd "$(dirname "$0")" ; CWD=$(pwd)
+
+PRGNAM=pantum-universal-driver
+VERSION=${VERSION:-1.1.186}
+BUILD=${BUILD:-1}
+TAG=${TAG:-_SBo}
+PKGTYPE=${PKGTYPE:-tgz}
+
+if [ -z "$ARCH" ]; then
+  case "$( uname -m )" in
+    i?86) ARCH=i586 ;;
+    arm*) ARCH=arm ;;
+       *) ARCH=$( uname -m ) ;;
+  esac
+fi
+
+if [ "$ARCH" != "x86_64" ]; then
+  echo "$PRGNAM: the upstream archive only supports x86_64." >&2
+  exit 1
+fi
+
+if [ -n "${PRINT_PACKAGE_NAME}" ]; then
+  echo "$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE"
+  exit 0
+fi
+
+TMP=${TMP:-/tmp/SBo}
+PKG=$TMP/package-$PRGNAM
+OUTPUT=${OUTPUT:-/tmp}
+
+set -e
+set -o pipefail
+
+ZIP="Pantum Linux Driver V${VERSION//./_}.zip"
+if [ ! -f "$CWD/$ZIP" ]; then
+  ZIP=${ZIP// /%20}
+fi
+VENDOR="Pantum Linux Driver V$VERSION/Resources"
+
+rm -rf "$PKG"
+mkdir -p "$TMP" "$PKG" "$OUTPUT"
+cd "$TMP"
+rm -rf "$PRGNAM-$VERSION"
+mkdir "$PRGNAM-$VERSION"
+cd "$PRGNAM-$VERSION"
+
+unzip -p "$CWD/$ZIP" "$VENDOR/pantum_${VERSION}-1_amd64.deb" > pantum.deb
+ar p pantum.deb data.tar.xz | tar -xJf - --no-same-owner
+
+install -d "$PKG/usr/lib64/cups/filter" "$PKG/usr/lib64/sane" \
+  "$PKG/usr/share/cups/model" "$PKG/opt/pantum/lib" \
+  "$PKG/opt/pantum/cups/filter"
+# Keep the proprietary executables intact while registering them with CUPS.
+for filter in usr/lib/cups/filter/*; do
+  install -m 755 "$filter" "$PKG/opt/pantum/cups/filter/"
+  ln -s "../../../../opt/pantum/cups/filter/${filter##*/}" \
+    "$PKG/usr/lib64/cups/filter/${filter##*/}"
+done
+cp -a usr/lib/x86_64-linux-gnu/sane/. "$PKG/usr/lib64/sane/"
+find "$PKG/usr/lib64/sane" -type f -exec chmod 755 {} +
+cp -a usr/share/cups/model/Pantum "$PKG/usr/share/cups/model/"
+cp -a opt/pantum/lib/. "$PKG/opt/pantum/lib/"
+install -Dm755 opt/pantum/bin/ptqpdf "$PKG/opt/pantum/bin/ptqpdf"
+
+ln -s rastertoPantum "$PKG/usr/lib64/cups/filter/BM2400"
+ln -s rastertoPantum "$PKG/usr/lib64/cups/filter/BP2400"
+
+# The prebuilt filters refer to these helpers in Slackware's cups-filters.
+install -d "$PKG/usr/lib/cups/filter"
+for filter in pdftops pdftopdf gstopdf; do
+  ln -s "/usr/lib64/cups/filter/$filter" "$PKG/usr/lib/cups/filter/$filter"
+done
+
+install -d "$PKG/etc/sane.d/dll.d"
+for config in etc/sane.d/pantum*.conf; do
+  install -m 644 "$config" "$PKG/etc/sane.d/${config##*/}.new"
+done
+# SANE reads every visible file in dll.d, including ordinary .new files.
+cat etc/sane.d/dll.d/pantum* > "$PKG/etc/sane.d/dll.d/.pantum-universal-driver.new"
+
+install -d "$PKG/lib/udev/rules.d"
+for rule in etc/udev/rules.d/60-pantum_*.rules; do
+  sed 's/MODE="0666"/MODE="0660"/g; /^LABEL="mud_rules_end"$/d' "$rule" \
+    > "$PKG/lib/udev/rules.d/${rule##*/}"
+done
+chmod 644 "$PKG"/lib/udev/rules.d/*.rules
+
+DOC="$PKG/usr/doc/$PRGNAM-$VERSION"
+install -Dm644 "$CWD/README" "$DOC/README"
+install -m 644 usr/share/doc/pantum/copyright "$DOC/copyright"
+unzip -p "$CWD/$ZIP" "$VENDOR/locale/en_US.UTF-8/license.txt" > "$DOC/EULA"
+unzip -p "$CWD/$ZIP" "$VENDOR/locale/en_US.UTF-8/privacy.txt" > "$DOC/PRIVACY"
+chmod 644 "$DOC/EULA" "$DOC/PRIVACY"
+
+install -m 644 "$CWD/$PRGNAM.SlackBuild" "$DOC/"
+
+install -Dm644 "$CWD/slack-desc" "$PKG/install/slack-desc"
+install -m 644 "$CWD/doinst.sh" "$PKG/install/doinst.sh"
+chown -R root:root "$PKG"
+
+cd "$PKG"
+/sbin/makepkg -l y -c n "$OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE"
