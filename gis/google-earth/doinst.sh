@@ -12,3 +12,7 @@ if [ -e usr/share/icons/hicolor/icon-theme.cache ]; then
     fi
 fi
 
+# This rogue file is somehow being installed in -current but not in 15.0:
+if [ -e usr/share/applications/intent.cache ]; then
+  rm usr/share/applications/intent.cache
+fi
