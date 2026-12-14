@@ -1,51 +1,37 @@
 #!/bin/bash
 
-# SlackBuild script for vwm.
+# Slackware build script for vwm
 
-# Originally written by Pierre Cazenave <email removed>
-# Previously maintained by Gerardo Zamudio.
-# Now maintained by B. Watson <urchlay@slackware.uk>.
-
-# Licensed under the WTFPL. See http://www.wtfpl.net/txt/copying/ for details.
-
-# 20260731 bkw: update for v4.9.6+20260709_8631057.
-# 20211118 bkw:
-# - relicense as WTFPL, with permission from Pierre.
-# - Move to system/ category.
-
-# 20210908 bkw:
-# - Update this stale build. It compiled on -current, but failed to
-#   run properly. Upstream never updated the old sourceforge page to
-#   let us know he moved to github, so I just now found it out...
-#   Upstream doesn't use tags for releases, I used latest git for
-#   all 3 projects (vwm, libviper, libvterm).
-# - Bundle libviper. The old libviper build is gone (nothing else used it).
-# - Bundled libs are now shared, not static, and are included in the
-#   built package (along with their includes).
-# - Upstream switched to cmake, many changes because of that.
-
-# 20170825 bkw:
-# - Take over maintenance.
-# - Update for v2.1.3.
-# - slack-desc cosmetics.
-# - Don't install useless INSTALL to doc dir.
-# - Remove -j1 from the make commands, except the one for keycodes. seems
-#   not to be needed any longer.
-# - Simplify script a bit.
-# - Build a private static 'libvterm', which is NOT the same libvterm as
-#   libraries/libvterm on SBo. Unfortunately this adds a lot of complexity
-#   back to the script :(
-# - Rebase patches/*.diff against 2.1.3 and combine into one patch.
+# Copyright 2026 Shahab Vahedi
+# All rights reserved.
+#
+# Redistribution and use of this script, with or without modification, is
+# permitted provided that the following conditions are met:
+#
+# 1. Redistributions of this script must retain the above copyright
+#    notice, this list of conditions and the following disclaimer.
+#
+#  THIS SOFTWARE IS PROVIDED BY THE AUTHOR "AS IS" AND ANY EXPRESS OR IMPLIED
+#  WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+#  MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO
+#  EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+#  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+#  PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
+#  OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+#  WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+#  OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+#  ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 cd $(dirname $0) ; CWD=$(pwd)
 
 PRGNAM=vwm
-VERSION=${VERSION:-4.9.6+20260709_8631057}
+VERSION=${VERSION:-10.0.6}
 BUILD=${BUILD:-1}
 TAG=${TAG:-_SBo}
 PKGTYPE=${PKGTYPE:-tgz}
 
-if [ -z "$ARCH" ]; then
+if [ -z "$ARCH" ]
+then
   case "$( uname -m )" in
     i?86) ARCH=i586 ;;
     arm*) ARCH=arm ;;
@@ -53,7 +39,8 @@ if [ -z "$ARCH" ]; then
   esac
 fi
 
-if [ ! -z "${PRINT_PACKAGE_NAME}" ]; then
+if [ ! -z "${PRINT_PACKAGE_NAME}" ]
+then
   echo "$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE"
   exit 0
 fi
@@ -62,13 +49,12 @@ TMP=${TMP:-/tmp/SBo}
 PKG=$TMP/package-$PRGNAM
 OUTPUT=${OUTPUT:-/tmp}
 
-if [ "$ARCH" = "i586" ]; then
-  SLKCFLAGS="-O2 -march=i586 -mtune=i686"
+if [ "$ARCH" = "i586" -o "$ARCH" = "i686" ]
+then
+  SLKCFLAGS="-O2 -march=$ARCH -mtune=i686"
   LIBDIRSUFFIX=""
-elif [ "$ARCH" = "i686" ]; then
-  SLKCFLAGS="-O2 -march=i686 -mtune=i686"
-  LIBDIRSUFFIX=""
-elif [ "$ARCH" = "x86_64" ]; then
+elif [ "$ARCH" = "x86_64" -o "$ARCH" = "aarch64" ]
+then
   SLKCFLAGS="-O2 -fPIC"
   LIBDIRSUFFIX="64"
 else
@@ -76,94 +62,74 @@ else
   LIBDIRSUFFIX=""
 fi
 
-
 set -e
 
-rm -rf $PKG $TMP/$PRGNAM-$VERSION
-mkdir -p $PKG $OUTPUT
+rm -rf $PKG
+mkdir -p $TMP $PKG $OUTPUT
 cd $TMP
-
-# The tarball includes all 3 projects (vwm, libviper, libvterm) and
-# was created by git2tarxz.sh.
-tar xvf $CWD/$PRGNAM-$VERSION.tar.xz
+rm -rf $PRGNAM-$VERSION
+tar xvf $CWD/$PRGNAM-$VERSION.tar.gz --no-same-owner
 cd $PRGNAM-$VERSION
-chown -R root:root .
-find . ! -type l    -a \
-  \(     -perm /111 -a ! -perm 755 -a -exec chmod -f 755 {} + \) -o \
-  \(   ! -perm /111 -a ! -perm 644 -a -exec chmod -f 644 {} + \)
+find . ! -type l -a \( \
+  \(   -perm /111 -a ! -perm 755 -a -exec chmod -f 755 {} + \) -o \
+  \( ! -perm /111 -a ! -perm 644 -a -exec chmod -f 644 {} + \) \
+\)
 
-BASEDIR=$( pwd )
+# The sources include <ncursesw/curses.h>.  -current has dropped that
+# and keeps it as /usr/include/curses.h as the wide character one.
+if [ ! -e /usr/include/ncursesw/curses.h ]
+then
+  find . -type f -name "*.[ch]" -exec sed -i \
+    "s,#include <ncursesw/curses.h>,#include <curses.h>,g" \
+    {} +
+fi
 
-# First, we build the two libraries vwm needs. These are by the same
-# author as vwm. The one called libvterm is *not* related to the
-# libvterm on SBo (two projects happened to pick the same name).
-# These have to be shared libs (or anyway, libvterm has to be, as
-# vwm's vwmterm module loads it via dlopen()).
+# Find libvdk through FindVDK.cmake instead of a libviper source tree.
+patch -p1 < $CWD/patch-find-libvdk.patch
+# Install the modules to lib64 on Slackware64 and look for them there.
+patch -p1 < $CWD/patch-libdir.patch
 
-buildlib() {
-  cd $BASEDIR/lib$1
+# For hygiene reasons, the protothread gets a directory of its own.
+mkdir protothread
+cp $CWD/protothread.h protothread/
 
-  # Note: the cmake stuff here ignores any attempt to install to lib64.
-  # We'll fix it later.
+mkdir -p build
+cd build
   cmake \
-    -DCMAKE_C_FLAGS_RELEASE="$SLKCFLAGS -DNDEBUG" \
-    -DCMAKE_CXX_FLAGS_RELEASE="$SLKCFLAGS -DNDEBUG" \
-    -DCMAKE_INSTALL_PREFIX=/usr \
-    -DCMAKE_BUILD_TYPE=Release .
-  make VERBOSE=1
+    -D CMAKE_C_FLAGS_RELEASE="$SLKCFLAGS" \
+    -D CMAKE_INSTALL_PREFIX=/usr \
+    -D CMAKE_INSTALL_LIBDIR=lib$LIBDIRSUFFIX \
+    -D CMAKE_BUILD_TYPE=Release \
+    -D PROTOTHREAD_SOURCE_DIR=$TMP/$PRGNAM-$VERSION/protothread \
+    ..
+  make #VERBOSE=1
   make install/strip DESTDIR=$PKG
-}
+cd ..
 
-buildlib vterm
-buildlib viper
+# Only Debian specific docs.
+rm -r $PKG/usr/share/doc
 
-# no way to disable static libs via cmake, so...
-rm -f $PKG/usr/lib/*.a
+# Slackware ships these fonts in /usr/share/fonts/TTF already.  vwm
+# looks for them there first.
+rm $PKG/usr/share/vwm/fonts/DejaVuSansMono.ttf
+rm $PKG/usr/share/vwm/fonts/DejaVuSansMono-Bold.ttf
+rm -r $PKG/usr/share/vwm/fonts
+rmdir $PKG/usr/share/vwm
+rmdir $PKG/usr/share
 
-# Finally, we can build vwm. Easier to force-override the autodetect
-# for the libs, than it would be to make the autodetect actually work.
-cd $BASEDIR/$PRGNAM
-
-  # why is this hardcoded?
-  sed -i "s,/usr/local/lib/vwm/,/usr/lib$LIBDIRSUFFIX/vwm/," vwm.h
-
-  mkdir -p build
-  cd build
-  cmake \
-    -DCMAKE_C_FLAGS_RELEASE="$SLKCFLAGS -DNDEBUG -I$PKG/usr/include" \
-    -DCMAKE_CXX_FLAGS_RELEASE="$SLKCFLAGS -DNDEBUG -I$PKG/usr/include" \
-    -DCMAKE_INSTALL_PREFIX=/usr \
-    -DVTERM_LIBRARY=$PKG/usr/lib/libvterm.so \
-    -DLIBVIPER_SOURCE_DIR=$BASEDIR/libviper \
-    -DVTERM_INCLUDE_DIR=$PKG/usr/include \
-    -DVIPER_INCLUDE_DIR=$PKG/usr/include \
-    -DCMAKE_BUILD_TYPE=Release ..
-  make VERBOSE=1
-  make install/strip DESTDIR=$PKG
-cd -
-
-# *Now* we can fix the lib=>lib64 mess, if needed.
-[ "$LIBDIRSUFFIX" != "" ] && mv $PKG/usr/lib $PKG/usr/lib$LIBDIRSUFFIX
-
-# Build and install the keycodes tool to determine codes for remapping
-# keystrokes in '~/.vwm/vwmrc'. Don't think we need the non-wide version,
-# since the main program uses wide ncurses.
-make -j1 -C keycodes keycodes_wide
-install -s -m0755 keycodes/keycodes_wide $PKG/usr/bin/keycodes
-
-PKGDOC=$PKG/usr/doc/$PRGNAM-$VERSION
-
-# upstream's README.md is mostly install instructions.
-mkdir -p $PKGDOC
-cp -a BUGS CHANGELOG LICENSE NEWS* README* TODO* samples $PKGDOC
-cat $CWD/$PRGNAM.SlackBuild > $PKGDOC/$PRGNAM.SlackBuild
-cat $CWD/README > $PKGDOC/README$TAG
-
-# include docs for the libraries too.
-cd $BASEDIR
-mkdir -p $PKGDOC/{libviper,libvterm}
-cp -a libviper/{CHANGELOG,LICENSE,README.md,TODO} $PKGDOC/libviper
-cp -a libvterm/{API,CHANGELOG,COPY*,LIC*,*.md} $PKGDOC/libvterm
+mkdir -p $PKG/usr/doc/$PRGNAM-$VERSION
+cp -a \
+  CHANGELOG \
+  LICENSE \
+  NEWS.md \
+  README.md \
+  STYLE_GUIDE.md \
+  TODO.md \
+  samples \
+  vwmfont-spec.md \
+  $PKG/usr/doc/$PRGNAM-$VERSION
+cat $CWD/$PRGNAM.SlackBuild > $PKG/usr/doc/$PRGNAM-$VERSION/$PRGNAM.SlackBuild
+cat $CWD/README > $PKG/usr/doc/$PRGNAM-$VERSION/README.sw
 
 mkdir -p $PKG/install
 cat $CWD/slack-desc > $PKG/install/slack-desc
