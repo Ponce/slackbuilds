@@ -1,0 +1,117 @@
+Answer secondary Device Attributes (CSI > c) with a secondary reply, and
+send DA replies without a trailing NUL byte.
+
+Every request ending in "c" got the primary reply ESC [ ? 62 ; 0 ; 6 c,
+plus the NUL that sizeof() counted.  Emacs asks for CSI > 0 c at start
+and does not recognise the primary reply, so it reads it as keys:
+ESC [ as M-[, "?" as a help key, and "62;0;6c" as text.  The NUL
+arrives as C-@ (set-mark-command).
+
+--- a/vtty_csi.c
++++ b/vtty_csi.c
+@@ -152,7 +152,7 @@
+ 
+     // delegate handling depending on command character (verb)
+     csi_DA:
+-        interpret_osc_DA(vtty, csiparam, param_count);
++        interpret_osc_DA(vtty, csiparam, param_count, marker);
+         return 0;
+ 
+     csi_char_b:
+--- a/vtty_osc_DA.c
++++ b/vtty_osc_DA.c
+@@ -10,10 +10,17 @@
+ #include "strings.h"
+ #include "vtty_reply.h"
+ 
++/*
++    marker is the private marker of the request:  0 for primary DA
++    (CSI c, CSI 0 c) and '>' for secondary DA (CSI > c, CSI > 0 c).
++    Any other request ending in 'c' is not a DA query (CSI ? N c is the
++    linux cursor shape, for one) and gets no reply.
++*/
+ int
+-interpret_osc_DA(vtty_t *vtty, int param[], int pcount)
++interpret_osc_DA(vtty_t *vtty, int param[], int pcount, char marker)
+ {
+-    int     verb;
++    const char  *reply;
++    int         verb;
+ 
+     if(pcount == 0) verb = 0;
+     else verb = param[0];
+@@ -21,33 +28,33 @@
+     // linux behaves very poorly to DA replies.  don't do it.
+     if(vtty->flags & VTTY_FLAG_LINUX) return 0;
+ 
++    // only verb 0 is a valid inquiry
++    if(verb != 0) return 0;
+ 
+-    /*
+-        a valid inquiry is verb 0 and 1 (in extended mode which we're not
+-        supporting right now.
+-    */
+-    if(verb == 0)
++    if(marker == 0)
+     {
+-        memset(vtty->reply_buf, 0, sizeof(vtty->reply_buf));
+-
+         if(vtty->flags & VTTY_FLAG_VT100)
+-        {
+-            vtty->reply_buf_sz = sizeof(OSC_DA_REPLY_VT100);
+-            strncpy(vtty->reply_buf,
+-                OSC_DA_REPLY_VT100,
+-                vtty->reply_buf_sz);
+-        }
++            reply = OSC_DA_REPLY_VT100;
+         else
+-        {
+-            vtty->reply_buf_sz = sizeof(OSC_DA_REPLY_XTERM);
+-            strncpy(vtty->reply_buf,
+-                OSC_DA_REPLY_XTERM,
+-                vtty->reply_buf_sz);
+-        }
++            reply = OSC_DA_REPLY_XTERM;
++    }
++    else if(marker == '>')
++    {
++        // a real VT100 has no secondary DA
++        if(vtty->flags & VTTY_FLAG_VT100) return 0;
+ 
+-        vtty_reply_buffer(vtty);
++        reply = OSC_DA2_REPLY_XTERM;
+     }
++    else
++        return 0;
+ 
+-   return 0;
+-}
++    memset(vtty->reply_buf, 0, sizeof(vtty->reply_buf));
+ 
++    // the reply is the sequence only:  no terminating NUL on the pty
++    vtty->reply_buf_sz = strlen(reply);
++    memcpy(vtty->reply_buf, reply, vtty->reply_buf_sz);
++
++    vtty_reply_buffer(vtty);
++
++    return 0;
++}
+--- a/vtty_osc_DA.h
++++ b/vtty_osc_DA.h
+@@ -14,7 +14,15 @@
+ 
+ #define     OSC_DA_REPLY_VT100  "\033[?1;2c"
+ 
++/*
++    secondary DA:  CSI > Pp ; Pv ; Pc c.  Version 95 is an old xterm:
++    programs that pick features by the xterm version (emacs enables
++    modifyOtherKeys from 216 and asks for the background color from
++    242) do not expect any extension libvtty does not have.
++*/
++#define     OSC_DA2_REPLY_XTERM "\033[>0;95;0c"
+ 
+-int interpret_osc_DA(vtty_t *vtty, int param[], int pcount);
++
++int interpret_osc_DA(vtty_t *vtty, int param[], int pcount, char marker);
+ 
+ #endif
