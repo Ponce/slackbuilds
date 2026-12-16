@@ -24,19 +24,16 @@
 
 # Based on the Arch PKGBUILD
 
-cd $(dirname $0) ; CWD=$(pwd)
+cd "$(dirname "$0")" && CWD=$(pwd) || exit 1
 
 PRGNAM=hunspell-es
-VERSION=${VERSION:-2.2}
+VERSION=${VERSION:-2.9}
 BUILD=${BUILD:-1}
 TAG=${TAG:-_SBo}
 PKGTYPE=${PKGTYPE:-tgz}
-ARCH="noarch"
+ARCH=noarch
 
-# If the variable PRINT_PACKAGE_NAME is set, then this script will report what
-# the name of the created package would be, and then exit. This information
-# could be useful to other scripts.
-if [ ! -z "${PRINT_PACKAGE_NAME}" ]; then
+if [ -n "${PRINT_PACKAGE_NAME}" ]; then
   echo "$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE"
   exit 0
 fi
@@ -45,71 +42,54 @@ TMP=${TMP:-/tmp/SBo}
 PKG=$TMP/package-$PRGNAM
 OUTPUT=${OUTPUT:-/tmp}
 
-# Getting all localizations available
-LOCALIZATIONS=*.oxt
-LOCALIZATIONS=$(echo $LOCALIZATIONS | sed -e 's/es_ANY.oxt//g' | sed -e 's/.oxt//g')
+LOCALES="es_AR es_BO es_CL es_CO es_CR es_CU es_DO es_EC es_ES es_GQ es_GT
+         es_HN es_MX es_NI es_PA es_PE es_PH es_PR es_PY es_SV es_US es_UY es_VE"
 
 set -e
 
-rm -rf $PKG
-mkdir -p $TMP $PKG $OUTPUT
-cd $TMP
-rm -rf $PRGNAM-$VERSION
-mkdir -p $PRGNAM-$VERSION
-cd $PRGNAM-$VERSION
+rm -rf "$PKG"
+mkdir -p "$TMP" "$PKG" "$OUTPUT"
+cd "$TMP"
+rm -rf "$PRGNAM-$VERSION"
+mkdir -p "$PRGNAM-$VERSION"
+cd "$PRGNAM-$VERSION"
 
-for file in $CWD/*.oxt ; do
-    LANG=en_US.utf8 bsdtar -xf $file
+bsdtar --no-same-owner -xf "$CWD/es.oxt"
+for lang in $LOCALES; do
+  bsdtar --no-same-owner -xf "$CWD/$lang.oxt" "$lang.aff" "$lang.dic"
 done
 
-# Putting everything in proper place
-install -dm755 $PKG/usr/share/hunspell
-install -m644 es_*.dic es_*.aff  $PKG/usr/share/hunspell
-install -Dm644 hyph_es_ANY.dic $PKG/usr/share/hyphen/hyph_es_ANY.dic
-install -dm755 $PKG/usr/share/mythes
-install -m644 th_es_ES_v2.* $PKG/usr/share/mythes
+# The es_UY suffix block for ô contains 137 rules in RLA-ES 2.9.
+sed -i 's/^SFX ô Y 138$/SFX ô Y 137/' es_UY.aff
 
-# Symlinks for ditcs
-install -dm755 $PKG/usr/share/myspell/dicts
-pushd $PKG/usr/share/myspell/dicts
-  for file in $PKG/usr/share/hunspell/*; do
-    ln -sv ../../hunspell/$(basename $file) .
+mkdir -p "$PKG/usr/share/"{hunspell,hyphen,mythes,myspell/dicts}
+install -m 644 es.aff es.dic es_*.aff es_*.dic "$PKG/usr/share/hunspell"
+install -m 644 hyph_es.dic "$PKG/usr/share/hyphen"
+install -m 644 th_es_v2.{dat,idx} "$PKG/usr/share/mythes"
+
+# Preserve the generic dictionary names used by older packages.
+ln -s es.aff "$PKG/usr/share/hunspell/es_ANY.aff"
+ln -s es.dic "$PKG/usr/share/hunspell/es_ANY.dic"
+ln -s hyph_es.dic "$PKG/usr/share/hyphen/hyph_es_ANY.dic"
+
+for lang in $LOCALES; do
+  ln -s hyph_es.dic "$PKG/usr/share/hyphen/hyph_$lang.dic"
+  ln -s th_es_v2.dat "$PKG/usr/share/mythes/th_${lang}_v2.dat"
+  ln -s th_es_v2.idx "$PKG/usr/share/mythes/th_${lang}_v2.idx"
+done
+
+for dir in hunspell hyphen mythes; do
+  for file in "$PKG/usr/share/$dir/"*; do
+    ln -s "../../$dir/${file##*/}" "$PKG/usr/share/myspell/dicts"
   done
-popd
+done
 
-# Hyphenation symlinks
-pushd $PKG/usr/share/hyphen/
-  echo $LOCALIZATIONS
-  for lang in $LOCALIZATIONS; do
-    ln -sv hyph_es_ANY.dic hyph_${lang}.dic
-  done
-popd
+mkdir -p "$PKG/usr/doc/$PRGNAM-$VERSION"
+install -m 644 README*.txt LICENSE.md GPLv3.txt LGPLv2.1.txt LGPLv3.txt \
+  MPL-1.1.txt "$CWD/$PRGNAM.SlackBuild" "$PKG/usr/doc/$PRGNAM-$VERSION"
 
-# Thesaurus symlinks
-pushd $PKG/usr/share/mythes/
-  for lang in $(echo $LOCALIZATIONS | sed -e 's/es_ES//g'); do
-    ln -sv th_es_ES_v2.idx th_${lang}_v2.idx
-    ln -sv th_es_ES_v2.dat th_${lang}_v2.dat
-  done
-popd
+mkdir -p "$PKG/install"
+cat "$CWD/slack-desc" > "$PKG/install/slack-desc"
 
-# myspell symlinks
-install -dm755 $PKG/usr/share/myspell/dicts
-pushd $PKG/usr/share/myspell/dicts
-  for file in $PKG/usr/share/hyphen/*; do
-    ln -sv ../../hyphen/$(basename $file) .
-  done
-  for file in $PKG/usr/share/mythes/*; do
-    ln -sv ../../mythes/$(basename $file) .
-  done
-popd
-
-mkdir -p $PKG/usr/doc/$PRGNAM-$VERSION
-install -m644 README* COPYING* $PKG/usr/doc/$PRGNAM-$VERSION
-cat $CWD/$PRGNAM.SlackBuild > $PKG/usr/doc/$PRGNAM-$VERSION/$PRGNAM.SlackBuild
-
-mkdir -p $PKG/install
-cat $CWD/slack-desc > $PKG/install/slack-desc
-
-cd $PKG
-/sbin/makepkg -l y -c n $OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE
+cd "$PKG"
+/sbin/makepkg -l y -c n "$OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE"
