@@ -1,0 +1,161 @@
+#!/bin/bash
+
+# Slackware build script for j-lang
+
+# Copyright 2026 Georg X., UA
+# All rights reserved.
+#
+# Redistribution and use of this script, with or without modification, is
+# permitted provided that the following conditions are met:
+#
+# 1. Redistributions of this script must retain the above copyright
+#    notice, this list of conditions and the following disclaimer.
+#
+#  THIS SOFTWARE IS PROVIDED BY THE AUTHOR "AS IS" AND ANY EXPRESS OR IMPLIED
+#  WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+#  MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO
+#  EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+#  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+#  PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
+#  OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+#  WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+#  OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+#  ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+cd $(dirname $0) ; CWD=$(pwd)
+
+PRGNAM=j-lang
+ARCHNAME=jsource-build
+ARCH_SRCDIR=jsource-build
+ARCHVERSION=${ARCHVERSION:-96}
+VERSION=${VERSION:-9.6.1}
+
+BUILD=${BUILD:-1}
+TAG=${TAG:-_SBo}
+PKGTYPE=${PKGTYPE:-tgz}
+
+if [ -z "$ARCH" ]; then
+  case "$( uname -m )" in
+    i?86) ARCH=i586 ;;
+    arm*) ARCH=arm ;;
+       *) ARCH=$( uname -m ) ;;
+  esac
+fi
+
+if [ ! -z "${PRINT_PACKAGE_NAME}" ]; then
+  echo "$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE"
+  exit 0
+fi
+
+TMP=${TMP:-/tmp/SBo}
+PKG=$TMP/package-$PRGNAM
+OUTPUT=${OUTPUT:-/tmp}
+
+if [ "$ARCH" = "i586" ]; then
+  SLKCFLAGS="-O2 -march=i586 -mtune=i686"
+  LIBDIRSUFFIX=""
+  ARCHTYPE=x86
+elif [ "$ARCH" = "i686" ]; then
+  SLKCFLAGS="-O2 -march=i686 -mtune=i686"
+  LIBDIRSUFFIX=""
+  ARCHTYPE=x86
+elif [ "$ARCH" = "x86_64" ]; then
+  SLKCFLAGS="-O2 -fPIC"
+  LIBDIRSUFFIX="64"
+  ARCHTYPE=x86_64
+elif [ "$ARCH" = "aarch64" ]; then
+  SLKCFLAGS="-O2 -fPIC"
+  LIBDIRSUFFIX="64"
+  ARCHTYPE=aarch64
+else
+  SLKCFLAGS="-O2"
+  LIBDIRSUFFIX=""
+  ARCHTYPE=x86
+fi
+
+set -e
+
+rm -rf $PKG
+mkdir -p $TMP $PKG $OUTPUT
+cd $TMP
+
+rm -rf ${ARCH_SRCDIR}${ARCHVERSION}
+tar xvf $CWD/${ARCHNAME}${ARCHVERSION}.tar.gz --no-same-owner
+cd ${ARCH_SRCDIR}${ARCHVERSION}
+find . ! -type l    -a \( \
+  \(     -perm /111 -a ! -perm 755 -a -exec chmod -f 755 {} + \) -o \
+  \(   ! -perm /111 -a ! -perm 644 -a -exec chmod -f 644 {} + \) \)
+
+sed -e '/jbuilder/s/unknown/Slackbuild/' jsrc/jversion-x.h > jsrc/jversion.h
+
+# available platforms are: j64 j64avx j64avx512 j64arm j32
+# see README for details
+JPLATFORM=${JPLATFORM:-j64}
+JCONSOLE=${JCONSOLE:-jcon}
+DO_JTEST=${DO_JTEST:-no}
+
+case ${JPLATFORM} in
+    j64|j64avx|j64avx512|j64arm|j32) ;;
+    *) echo "Incorrect JPLATFORM=${JPLATFORM} !"; exit 1;;
+esac
+
+# It's need to align JPLATFORM with ARCH:
+#  - j32 is valid only for x86;
+#  - j64arm is valid only for aarch64
+#  - all others is valid only for x86_64
+if [ "$ARCHTYPE" = "x86" ] && [ "$JPLATFORM" != "j32" ]; then
+    JPLATFORM=j32
+    echo "Warning: JPLATFORM is set to j32 because ARCH=$ARCH"
+fi
+
+if [ "$ARCHTYPE" = "aarch64" ] && [ "$JPLATFORM" != "j64arm" ]; then
+    JPLATFORM=j64arm
+    echo "Warning: JPLATFORM is set to j64arm because ARCH=$ARCH"
+fi
+
+if [ "$ARCHTYPE" = "x86_64" ] && [ "$JPLATFORM" = "j64arm" -o "$JPLATFORM" = "j32" ]; then
+    # pick most conservative one for this platform
+    JPLATFORM=j64
+    echo "Warning: JPLATFORM is set to j64 because ARCH=$ARCH"
+fi
+
+# Compile the application
+cd make2
+jplatform=linux j64x=$JPLATFORM ./build_all.sh
+cd ..
+cp bin/linux/$JPLATFORM/*.so jlibrary/bin
+cp bin/linux/$JPLATFORM/jconsole jlibrary/bin/${JCONSOLE}
+
+# for a case if tests are requested during the build
+if [ x"$DO_JTEST" == xyes -o x"$DO_JTEST" == xy ]; then
+    cd jlibrary
+    echo RECHO ddall | ./bin/${JCONSOLE} ../test/tsu.ijs
+    cd ..
+fi
+
+# Install the application into the $PKG directory
+DEST="$PKG/usr/lib${LIBDIRSUFFIX}/${PRGNAM}"
+mkdir -p "$DEST"
+cp -Rp jlibrary/addons "$DEST"
+cp -Rp jlibrary/bin "$DEST"
+cp -Rp jlibrary/system "$DEST"
+mkdir -p "$PKG/usr/bin"
+# make the link
+cd "$PKG/usr/bin"
+ln -s "../lib${LIBDIRSUFFIX}/${PRGNAM}/bin/$JCONSOLE" ${JCONSOLE}
+
+find $PKG -print0 | xargs -0 file | grep -e "executable" -e "shared object" | grep ELF \
+  | cut -f 1 -d : | xargs strip --strip-unneeded 2> /dev/null || true
+
+
+mkdir -p $PKG/usr/doc/$PRGNAM-$VERSION
+cp -a ${CWD}/README* $PKG/usr/doc/$PRGNAM-$VERSION
+chown -R root:root $PKG/usr/doc/$PRGNAM-$VERSION
+cat $CWD/$PRGNAM.SlackBuild > $PKG/usr/doc/$PRGNAM-$VERSION/$PRGNAM.SlackBuild
+
+mkdir -p $PKG/install
+cat $CWD/slack-desc > $PKG/install/slack-desc
+
+cd $PKG
+/sbin/makepkg -l y -c n $OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE
+
