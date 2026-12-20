@@ -22,10 +22,21 @@
 # OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
 # ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+# 20261219 bkw:
+# - take over maintenance.
+# - update for v2.2.6.
+# - align with new template.
+# - include our own .desktop (upstream's fails lint).
+# - patch main.c to make windowed mode the default, as modern systems
+#   don't run SDL-1.2 640x480 fullscreens apps well: either you get
+#   640x480 on your 1920x1080 or 4k monitor, with huge black bars all
+#   around... or it crashes and possibly takes your X server with it.
+# - add FULLSCREEN=yes to disable the above patch.
+
 cd $(dirname $0) ; CWD=$(pwd)
 
 PRGNAM=pengupop
-VERSION=${VERSION:-2.2.5}
+VERSION=${VERSION:-2.2.6}
 BUILD=${BUILD:-1}
 TAG=${TAG:-_SBo}
 PKGTYPE=${PKGTYPE:-tgz}
@@ -38,9 +49,6 @@ if [ -z "$ARCH" ]; then
   esac
 fi
 
-# If the variable PRINT_PACKAGE_NAME is set, then this script will report what
-# the name of the created package would be, and then exit. This information
-# could be useful to other scripts.
 if [ ! -z "${PRINT_PACKAGE_NAME}" ]; then
   echo "$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE"
   exit 0
@@ -50,13 +58,10 @@ TMP=${TMP:-/tmp/SBo}
 PKG=$TMP/package-$PRGNAM
 OUTPUT=${OUTPUT:-/tmp}
 
-if [ "$ARCH" = "i586" ]; then
-  SLKCFLAGS="-O2 -march=i586 -mtune=i686"
+if [ "$ARCH" = "i586" -o "$ARCH" = "i686" ]; then
+  SLKCFLAGS="-O2 -march=$ARCH -mtune=i686"
   LIBDIRSUFFIX=""
-elif [ "$ARCH" = "i686" ]; then
-  SLKCFLAGS="-O2 -march=i686 -mtune=i686"
-  LIBDIRSUFFIX=""
-elif [ "$ARCH" = "x86_64" ]; then
+elif [ "$ARCH" = "x86_64" -o "$ARCH" = "aarch64" ]; then
   SLKCFLAGS="-O2 -fPIC"
   LIBDIRSUFFIX="64"
 else
@@ -64,23 +69,24 @@ else
   LIBDIRSUFFIX=""
 fi
 
+set -e
+
 rm -rf $PKG
 mkdir -p $TMP $PKG $OUTPUT
-cd $TMP || exit 1
+cd $TMP
 rm -rf $PRGNAM-$VERSION
-tar xvf $CWD/${PRGNAM}_${VERSION}.orig.tar.gz || exit 1
-cd $PRGNAM-$VERSION || exit 1
-chown -R root:root .
-find -L . \
- \( -perm 777 -o -perm 775 -o -perm 750 -o -perm 711 -o -perm 555 -o -perm 511 \) \
- -exec chmod 755 {} \; -o \
- \( -perm 666 -o -perm 664 -o -perm 600 -o -perm 444 -o -perm 440 -o -perm 400 \) \
- -exec chmod 644 {} \;
+tar xvf $CWD/$PRGNAM-$VERSION.tar.gz --no-same-owner
+cd $PRGNAM-$VERSION
+find . ! -type l    -a \( \
+  \(     -perm /111 -a ! -perm 755 -a -exec chmod -f 755 {} + \) -o \
+  \(   ! -perm /111 -a ! -perm 644 -a -exec chmod -f 644 {} + \) \)
 
-patch -p1 < $CWD/pengupop_2.2.5-3.diff
+# 20261220 bkw: fix some (possibly harmless) compiler warnings, which
+# might be errors in newer gcc versions (like the one in -current).
+patch -p1 < $CWD/fix_warnings.diff
 
-# Silence some warnings
-cp -a /usr/share/automake-1.11/missing .
+# 20261220 bkw: see README.
+[ "${FULLSCREEN:-no}" = "yes" ] || patch -p1 < $CWD/windowed-default.diff
 
 CFLAGS="$SLKCFLAGS -lm" \
 ./configure \
@@ -88,20 +94,22 @@ CFLAGS="$SLKCFLAGS -lm" \
   --libdir=/usr/lib${LIBDIRSUFFIX} \
   --sysconfdir=/etc \
   --localstatedir=/var \
-  --build=$ARCH-slackware-linux \
-  || exit 1
+  --build=$ARCH-slackware-linux
 
-make || exit 1
-make install-strip DESTDIR=$PKG || exit 1
+make
+make install-strip DESTDIR=$PKG
 
-mkdir -p $PKG/usr/doc/$PRGNAM-$VERSION
-cp -a AUTHORS ChangeLog COPYING INSTALL NEWS README \
-  $PKG/usr/doc/$PRGNAM-$VERSION
-cat $CWD/$PRGNAM.SlackBuild > $PKG/usr/doc/$PRGNAM-$VERSION/$PRGNAM.SlackBuild
+S=$PKG/usr/share
+install -D -m0644 -oroot -groot \
+  $CWD/$PRGNAM.desktop \
+  $S/applications/$PRGNAM.desktop
+install -D -m0644 $PRGNAM.png $S/icons/hicolor/48x48/apps/$PRGNAM.png
 
-mkdir -p $PKG/usr/share/{applications,pixmaps}
-cp -a $PRGNAM.desktop $PKG/usr/share/applications/$PRGNAM.desktop
-cp -a $PRGNAM.png  $PKG/usr/share/pixmaps/$PRGNAM.png
+# 20261219 bkw: NEWS is a 0-byte placeholder
+PKGDOC=$PKG/usr/doc/$PRGNAM-$VERSION
+mkdir -p $PKGDOC
+cp -a AUTHORS ChangeLog COPYING README $PKGDOC
+cat $CWD/$PRGNAM.SlackBuild > $PKGDOC/$PRGNAM.SlackBuild
 
 mkdir -p $PKG/install
 cat $CWD/slack-desc > $PKG/install/slack-desc
