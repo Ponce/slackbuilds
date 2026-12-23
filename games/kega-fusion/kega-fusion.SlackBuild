@@ -1,0 +1,128 @@
+#!/bin/bash
+
+# Slackware build script for kega-fusion
+
+# Copyright 2026 Radrin13
+# All rights reserved.
+#
+# Redistribution and use of this script, with or without modification, is
+# permitted provided that the following conditions are met:
+#
+# 1. Redistributions of this script must retain the above copyright
+#    notice, this list of conditions and the following disclaimer.
+#
+#  THIS SOFTWARE IS PROVIDED BY THE AUTHOR "AS IS" AND ANY EXPRESS OR IMPLIED
+#  WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+#  MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO
+#  EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+#  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+#  PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
+#  OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+#  WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+#  OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+#  ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+cd $(dirname $0) ; CWD=$(pwd)
+
+PRGNAM=kega-fusion
+VERSION=${VERSION:-3.63x}
+BUILD=${BUILD:-1}
+TAG=${TAG:-_SBo}
+PKGTYPE=${PKGTYPE:-tgz}
+
+ARCH=i586
+
+if [ ! -z "${PRINT_PACKAGE_NAME}" ]; then
+  echo "$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE"
+  exit 0
+fi
+
+TMP=${TMP:-/tmp/SBo}
+PKG=$TMP/package-$PRGNAM
+OUTPUT=${OUTPUT:-/tmp}
+
+set -e
+
+rm -rf $PKG
+mkdir -p $TMP $PKG $OUTPUT
+
+# Install main binary
+mkdir -p $PKG/opt/$PRGNAM
+tar -xvf $CWD/Fusion$(echo $VERSION | tr -d '.').tar.gz --strip-components=1 -C $PKG/opt/$PRGNAM
+chown -R root:root $PKG/opt/$PRGNAM
+chmod 755 $PKG/opt/$PRGNAM/Fusion
+
+# Move docs to standard Slackware doc directory
+mkdir -p $PKG/usr/doc/$PRGNAM-$VERSION
+mv $PKG/opt/$PRGNAM/*.txt $PKG/usr/doc/$PRGNAM-$VERSION/
+cat $CWD/$PRGNAM.SlackBuild > $PKG/usr/doc/$PRGNAM-$VERSION/$PRGNAM.SlackBuild
+chmod 644 $PKG/usr/doc/$PRGNAM-$VERSION/*
+
+# Install render plugins
+mkdir -p $PKG/opt/$PRGNAM/Plugins
+tar -xvf "$CWD/PluginsLinux.tar.gz" --strip-components=1 -C $PKG/opt/$PRGNAM/Plugins
+chown -R root:root $PKG/opt/$PRGNAM/Plugins
+chmod 755 $PKG/opt/$PRGNAM/Plugins
+chmod 755 $PKG/opt/$PRGNAM/Plugins/*.rpi
+
+# Bundle 32-bit libmpg123.so if placed alongside the SlackBuild
+if [ -f "$CWD/libmpg123.so" ]; then
+  install -m 0755 "$CWD/libmpg123.so" $PKG/opt/$PRGNAM/libmpg123.so
+fi
+
+# Create wrapper script
+mkdir -p $PKG/usr/bin
+cat << 'EOF' > $PKG/usr/bin/$PRGNAM
+#!/bin/sh
+CFG_DIR="$HOME/.Kega Fusion"
+mkdir -p "$CFG_DIR"
+[ -e "$CFG_DIR/Plugins" ] || ln -s /opt/kega-fusion/Plugins "$CFG_DIR/Plugins"
+
+if [ -f "$CFG_DIR/Fusion.ini" ]; then
+  if [ -f /opt/kega-fusion/libmpg123.so ]; then
+    sed -i 's|^libmpg123path=.*|libmpg123path=/opt/kega-fusion/libmpg123.so|' "$CFG_DIR/Fusion.ini"
+  elif [ -f /usr/lib/libmpg123.so ]; then
+    sed -i 's|^libmpg123path=.*|libmpg123path=/usr/lib/libmpg123.so|' "$CFG_DIR/Fusion.ini"
+  fi
+fi
+
+if [ -n "$1" ] && [ -e "$1" ]; then
+  ROM="$(readlink -f "$1")"
+  cd /opt/kega-fusion || exit 1
+  exec ./Fusion "$ROM"
+else
+  cd /opt/kega-fusion || exit 1
+  exec ./Fusion "$@"
+fi
+EOF
+chmod 755 $PKG/usr/bin/$PRGNAM
+
+# Create desktop entry
+mkdir -p $PKG/usr/share/applications
+cat << 'EOF' > $PKG/usr/share/applications/$PRGNAM.desktop
+[Desktop Entry]
+Type=Application
+Name=Kega Fusion
+Comment=Sega SG-1000, Master System, Game Gear, Genesis, Sega CD, and 32X Emulator
+Exec=kega-fusion %f
+Icon=kega-fusion
+Terminal=false
+Categories=Game;Emulator;
+MimeType=application/x-genesis-rom;application/x-sms-rom;application/x-gamegear-rom;application/x-sega-cd-rom;application/x-32x-rom;
+EOF
+chmod 644 $PKG/usr/share/applications/$PRGNAM.desktop
+mkdir -p $PKG/usr/share/pixmaps
+install -m 0644 $CWD/$PRGNAM.png $PKG/usr/share/pixmaps/$PRGNAM.png
+
+# Copy SlackBuild metadata
+mkdir -p $PKG/install
+cat $CWD/slack-desc > $PKG/install/slack-desc
+
+cat << 'EOF' > $PKG/install/doinst.sh
+if [ -x /usr/bin/update-desktop-database ]; then
+  /usr/bin/update-desktop-database -q usr/share/applications >/dev/null 2>&1
+fi
+EOF
+
+cd $PKG
+/sbin/makepkg -l y -c n $OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE
