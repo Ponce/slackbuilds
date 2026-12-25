@@ -1,0 +1,76 @@
+#!/bin/bash
+# Slackware build script for hb-sentinel
+# Copyright 2026 James Temple, Des Moines, Iowa, USA
+# SPDX-License-Identifier: MIT
+
+cd "$(dirname "$0")" ; CWD=$(pwd)
+
+PRGNAM=hb-sentinel
+VERSION=${VERSION:-1.3.2}
+BUILD=${BUILD:-1}
+TAG=${TAG:-_SBo}
+PKGTYPE=${PKGTYPE:-tgz}
+ARCH=noarch
+
+if [ ! -z "${PRINT_PACKAGE_NAME}" ]; then
+  echo "$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE"
+  exit 0
+fi
+
+TMP=${TMP:-/tmp/SBo}
+PKG=$TMP/package-$PRGNAM
+OUTPUT=${OUTPUT:-/tmp}
+
+set -e
+umask 022
+
+rm -rf "$PKG"
+mkdir -p "$TMP" "$PKG" "$OUTPUT"
+cd "$TMP"
+rm -rf "HB_Sentinel-$VERSION"
+tar xf "$CWD/HB_Sentinel-$VERSION.tar.gz" --no-same-owner
+cd "HB_Sentinel-$VERSION"
+find . ! -type l    -a \( \
+  \(     -perm /111 -a ! -perm 755 -a -exec chmod -f 755 {} + \) -o \
+  \(   ! -perm /111 -a ! -perm 644 -a -exec chmod -f 644 {} + \) \)
+
+# Use the upstream runtime manifest and launcher generator. No pip or network
+# access is required during the build. Preserve the established per-user
+# hb-briefing data directory and command names.
+python3 -B - "$PKG" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path.cwd() / "packaging"))
+import build
+
+pkg = Path(sys.argv[1])
+runtime = pkg / "usr/lib/hb-sentinel"
+build.stage_runtime(runtime)
+bin_dir = pkg / "usr/bin"
+bin_dir.mkdir(parents=True, exist_ok=True)
+for kind, suffix in (("gui", ""), ("cli", "-cli"), ("web", "-web"), ("tui", "-tui")):
+    old = bin_dir / ("hb-briefing" + suffix)
+    script = build.launcher(kind, "/usr/lib/hb-sentinel")
+    old.write_text(script.replace("exec python3 ", "exec python3 -B "), encoding="utf-8")
+    old.chmod(0o755)
+    (bin_dir / ("hb-sentinel" + suffix)).symlink_to(old.name)
+build.normalise_modes(runtime)
+PY
+
+for desktop in hb-briefing.desktop hb-briefing-web.desktop; do
+  install -Dm644 "packaging/linux/$desktop" "$PKG/usr/share/applications/$desktop"
+done
+for size in 16 32 48 64 128 256 512; do
+  install -Dm644 "packaging/icons/hb-briefing-$size.png" \
+    "$PKG/usr/share/icons/hicolor/${size}x${size}/apps/hb-briefing.png"
+done
+
+mkdir -p "$PKG/usr/doc/$PRGNAM-$VERSION" "$PKG/install"
+cp -a LICENSE README.md CHANGELOG.md SECURITY.md \
+  docs/USER-MANUAL.md docs/TECHNICAL-REFERENCE.md "$PKG/usr/doc/$PRGNAM-$VERSION/"
+cat "$CWD/$PRGNAM.SlackBuild" > "$PKG/usr/doc/$PRGNAM-$VERSION/$PRGNAM.SlackBuild"
+cat "$CWD/slack-desc" > "$PKG/install/slack-desc"
+cat "$CWD/doinst.sh" > "$PKG/install/doinst.sh"
+
+cd "$PKG"
+/sbin/makepkg -l y -c n "$OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE"
